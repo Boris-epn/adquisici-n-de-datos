@@ -1,0 +1,30 @@
+# Dependencias base del proyecto (Books to Scrape — Extracción y Recuperación de Información)
+# Nota: Se utilizan cotas inferiores compatibles (>=) durante la configuración inicial.
+# Una vez inicializado el entorno virtual del equipo y validada la instalación conjunta,
+# fijar versiones exactas mediante `pip freeze > requirements.txt` (o archivo lock equivalente).
+
+# Pruebas automatizadas (CI offline)
+pytest>=8.0
+
+# Adquisición y parsing HTML (M1, M2, M3)
+requests>=2.31
+beautifulsoup4>=4.12
+lxml>=5.0
+
+# Validación de esquemas y configuración (M3, M4, M5, M6)
+pydantic>=2.0
+python-dotenv>=1.0
+
+# Manipulación tabular, cálculo numérico, IR y visualización (M5, M6, M7, M8)
+pandas>=2.2
+numpy>=1.26
+scikit-learn>=1.4
+rank-bm25>=0.2.2
+matplotlib>=3.8
+jupyter>=1.0
+
+# ------------------------------------------------------------------------------
+# Dependencias de cliente LLM / Embeddings (M4 / M7) — Marcador neutro
+# Boris-epn elegirá el cliente o librería LLM (p. ej. cliente local Ollama o SDK
+# de API autorizada) al implementar M4, sin fijar proveedor de antemano.
+# ------------------------------------------------------------------------------
