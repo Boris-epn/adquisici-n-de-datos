@@ -38,3 +38,16 @@ Este archivo registra la trazabilidad de especificaciones, Pull Requests, revisi
 - **Sugerencias aceptadas:** `<qué se adoptó y por qué>`
 - **Sugerencias rechazadas o corregidas:** `<defectos o supuestos incorrectos detectados>`
 - **Evidencia de verificación independiente:** `<HTML reales contrastados, cálculos manuales, casos límite en pytest>`
+
+### Sección 5 — Exploración inicial del sitio (`docs/site-exploration`, borrador para revisión de `Boris-epn`)
+
+- **Módulo / Tarea:** `Sección 5 — Exploración inicial del sitio (no implementa M1–M8)`
+- **Integrante:** `BrandonFreire` *(borrador en espera de revisión, inspección visual opcional en DevTools y aprobación de `Boris-epn` en el PR)*
+- **Herramienta utilizada:** Asistencia de agente de codificación para estructurar scripts temporales de exploración/verificación y redactar `docs/architecture.md` y `docs/data_dictionary.md`.
+- **Resumen del prompt:** Inspeccionar en vivo `https://books.toscrape.com/` (sin copiar selectores externos), comparar HTML crudo HTTP sin JavaScript contra DOM renderizado en navegador, verificar `robots.txt` y documentar selectores, supuestos, ejemplos reales de `>= 5` fichas de distintas categorías y reglas de normalización propuestas.
+- **Sugerencias aceptadas:** Uso de solicitudes secuenciales (`>= 1.2 s`), lectura de bytes HTTP decodificados explícitamente como UTF-8, selectores descendientes resilientes (`table.table.table-striped tr`) y extracción de `image_url` desde `#product_gallery img` de la ficha en lugar de la miniatura del catálogo.
+- **Sugerencias rechazadas o corregidas:** Se evitó depender de `> tbody > tr` (solo presente tras la normalización HTML5 del navegador, ausente en HTML crudo HTTP) y se descartó `requests.Response.text` por defecto tras verificar que `Content-Type: text/html` omite `charset` y provoca lectura `ISO-8859-1` (`Â£`) si no se fuerza UTF-8.
+- **Evidencia de verificación independiente:**
+  - `https://books.toscrape.com/robots.txt` verificado en vivo: HTTP `404` (`nginx/1.21.6`, `153` bytes, `2026-12-27T20:12:53Z`).
+  - Inspección secuencial en vivo (`2026-12-27T20:12–20:16Z`) por HTTP crudo (`requests`) y DOM headless de Microsoft Edge (`msedge.exe --headless=new --dump-dom`) sobre portada (`/`), `catalogue/page-2.html`, `catalogue/page-3.html`, categoría `Mystery` (`index.html` y página final `page-2.html` sin enlace `next`), 6 páginas de categoría adicionales y **7 fichas individuales de 7 categorías distintas** (`Travel`, `Mystery`, `Historical Fiction`, `Science`, `Poetry`, `Food and Drink`, `Default`): equivalencia del 100 % en atributos M1/M3 entre HTTP sin JS y DOM.
+  - Verificación programática offline de selectores y reglas sobre las capturas reales guardadas y suite offline `python -m pytest -v` (`30/30` en verde).
