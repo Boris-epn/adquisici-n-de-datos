@@ -30,44 +30,54 @@ Conforme a la Sección 8 de `notebooks/05_web_scrapping.ipynb`, tanto el extract
 
 Todos los selectores siguientes fueron descubiertos e inspeccionados directamente sobre el HTML crudo HTTP (sin JavaScript) y contrastados contra la serialización DOM de Microsoft Edge en las **7 fichas reales** listadas en la Sección 4.
 
+> **Nota de equivalencia CSS ↔ XPath (elementos intermedios y tipos de nodo):**
+> - **Descendientes vs. hijos directos:** el combinador descendiente CSS (`A B`) equivale a `A//B` (tolera elementos envoltorios intermedios como `<span>`, `<div>` o `<header>`); el combinador hijo directo CSS (`A > B`) equivale a `A/B` (falla ante envoltorios intermedios).
+> - **Hermanos adyacentes vs. generales:** el combinador adyacente CSS (`A + B`) equivale a `A/following-sibling::*[1][self::B]` (falla si existe cualquier elemento intermedio entre `A` y `B`). En cambio, `A/following-sibling::B[1]` equivale al combinador general de hermanos CSS (`A ~ B`, primera coincidencia) y sí salta elementos intermedios.
+> - **Selectores por `id` y `class`:** `#mi_id` equivale a `//*[@id='mi_id']` (cualquier etiqueta, no solo `<div>`), y `.clase` equivale a `contains(concat(' ', normalize-space(@class), ' '), ' clase ')` (coincidencia exacta por *token* de clase).
+
 ### 2.1 `book_id` (UPC)
-- **Selector CSS:** `table.table.table-striped tr` (buscando fila cuyo `th` tenga texto exacto `"UPC"` y tomando el texto de `td`).
-- **XPath equivalente:** `.//table[contains(@class,'table-striped')]//tr[normalize-space(th)='UPC']/td`
+- **Selector CSS:** `table.table.table-striped tr` (buscando fila cuyo `th` hijo directo tenga texto exacto `"UPC"` y tomando el texto de su `td` hijo directo).
+- **XPath equivalente:** `.//table[contains(concat(' ', normalize-space(@class), ' '), ' table ') and contains(concat(' ', normalize-space(@class), ' '), ' table-striped ')]//tr[normalize-space(th)='UPC']/td`
 - **Supuestos:**
-  1. La tabla de metadatos mantiene la clase `table table-striped` y filas `<tr><th>Clave</th><td>Valor</td></tr>`.
+  1. La tabla de metadatos mantiene ambas clases (`table` y `table-striped`) y filas `<tr><th>Clave</th><td>Valor</td></tr>`.
   2. El selector **no** usa `> tbody > tr`, porque en el HTML crudo HTTP `<tr>` es hijo directo de `<table>` (solo el navegador inserta `<tbody>` implícito en el DOM).
   3. El valor de UPC se conserva como cadena (no entero) para preservar ceros a la izquierda o dígitos hexadecimales (`e00eb4fd7b871a48`).
-- **Ejemplo de fallo probable:** si la etiqueta de cabecera cambia a `"Product Code"` o se traduce a `"Código UPC"`, o si un parser estricto usa `table.table.table-striped > tbody > tr` sobre HTML crudo sin normalización de `<tbody>`, devolvería vacío (`None`).
+- **Ejemplo de fallo probable:** si la etiqueta de cabecera cambia a `"Product Code"` o se traduce a `"Código UPC"`, o si un parser estricto usa `table.table.table-striped > tbody > tr` sobre HTML crudo sin normalización de `<tbody>`, devolvería ausente (`None` en Python / `null` en JSON / `""` en CSV).
 
 ### 2.2 `title`
 - **Selector CSS:** `div.product_main h1`
-- **XPath equivalente:** `.//div[contains(@class,'product_main')]/h1`
+- **XPath equivalente:** `.//div[contains(concat(' ', normalize-space(@class), ' '), ' product_main ')]//h1`
 - **Supuestos:**
-  1. Existe un único `<h1>` dentro del contenedor `div.product_main` con el título completo sin truncar.
+  1. Existe un único `<h1>` descendiente dentro del contenedor `div.product_main` con el título completo sin truncar (se usa `//h1` para coincidir con el combinador descendiente CSS incluso si aparece un envoltorio intermedio como `<header>`).
   2. En la ficha individual, el elemento activo del *breadcrumb* (`ul.breadcrumb li.active`) también repite el título, por lo que `div.product_main h1` es la fuente primaria.
 - **Ejemplo de fallo probable:** si `div.product_main` pasa a llamarse `section.book-header` o el título pasa a `<h2>`, el selector no encontrará coincidencias; si hubiera un subtítulo en otro `<h1>` dentro de `product_main`, tomar solo el primero truncaría parte del título.
 
 ### 2.3 `category`
-- **Selector CSS:** `ul.breadcrumb li a` (tercer enlace, índice `2`: `[Home, Books, <Categoría>]`)
-- **XPath equivalente:** `.//ul[contains(@class,'breadcrumb')]/li[3]/a`
+- **Selector CSS:** `ul.breadcrumb li a` (tercera coincidencia, índice `2` en Python: `[Home, Books, <Categoría>]`)
+- **XPath equivalente:** `(.//ul[contains(concat(' ', normalize-space(@class), ' '), ' breadcrumb ')]//li//a)[3]`
 - **Supuestos:**
-  1. El rastro de navegación siempre tiene la jerarquía fija `Home` (`li[1]`) → `Books` (`li[2]`) → `<Categoría específica>` (`li[3]`) → `<Título>` (`li.active`).
+  1. El rastro de navegación siempre tiene la jerarquía fija `Home` (1.er enlace) → `Books` (2.º enlace) → `<Categoría específica>` (3.er enlace) → `<Título>` (`li.active`, sin `<a>`).
   2. Las categorías pueden contener múltiples palabras (ej. `Historical Fiction`, `Food and Drink`) o valores literales del sitio como `Default`.
-- **Ejemplo de fallo probable:** si el sitio introduce subcategorías de segundo nivel (`Home > Books > Fiction > Historical Fiction`), el índice `2` capturaría la categoría padre (`Fiction`) en lugar de la categoría específica (`ul.breadcrumb li a` último enlace sería más resiliente ante profundidad variable, siempre que no se elimine el *breadcrumb*).
+  3. Usar `//li//a` con posición global `[3]` replica exactamente `ul.breadcrumb li a` incluso si se inserta un `<li>` intermedio sin enlace (p. ej., separador `<li>/</li>`) o un `<span>` envolviendo al `<a>` (a diferencia de `/li[3]/a`, que fallaría en ambos casos).
+- **Ejemplo de fallo probable:** si el sitio introduce subcategorías de segundo nivel (`Home > Books > Fiction > Historical Fiction`), la posición 3 (`índice 2`) capturaría la categoría padre (`Fiction`) en lugar de la categoría específica (`ul.breadcrumb li a` último enlace sería más resiliente ante profundidad variable, siempre que no se elimine el *breadcrumb*).
 
 ### 2.4 `description`
-- **Selector CSS:** `#product_description + p`
-- **XPath equivalente:** `.//div[@id='product_description']/following-sibling::p[1]`
+- **Selector CSS estricto (hermano adyacente):** `#product_description + p`
+- **XPath equivalente estricto (`+ p`):** `.//*[@id='product_description']/following-sibling::*[1][self::p]`
+- **Alternativa resiliente a hermanos intermedios (opcional a acordar con `Boris-epn`):** CSS `#product_description ~ p` (primera coincidencia) ↔ XPath `.//*[@id='product_description']/following-sibling::p[1]`.
 - **Supuestos:**
-  1. La descripción aparece inmediatamente como el hermano `<p>` adyacente tras `<div id="product_description" class="sub-header"><h2>Product Description</h2></div>`.
-  2. Si un libro carece de descripción, el nodo `#product_description` está ausente (el resultado debe ser `null`, nunca un texto inventado).
+  1. En las fichas observadas, la descripción aparece inmediatamente como el hermano `<p>` adyacente tras `<div id="product_description" class="sub-header"><h2>Product Description</h2></div>`.
+  2. Si un libro carece de descripción, el nodo `#product_description` está ausente (el resultado debe ser `None` en Python / `null` en JSON / `""` en CSV, nunca un texto inventado).
   3. El texto de la descripción debe tomarse literalmente tal como aparece en la página (algunas fichas en el sitio original contienen frases repetidas al inicio heredadas de los datos de origen; no deben resumirse ni alterarse sustantivamente).
-- **Ejemplo de fallo probable:** si se envuelve la descripción dentro de `<div class="description-body"><p>...</p></div>` o se inserta un elemento intermedio entre `#product_description` y `<p>`, el combinador adyacente `+ p` dejará de coincidir aunque la descripción siga presente.
+- **Ejemplo de fallo probable:**
+  - *Elemento hermano intermedio* (p. ej. `<div class="notice">...</div>` o `<hr>` entre `#product_description` y `<p>`): tanto `#product_description + p` como `following-sibling::*[1][self::p]` **dejan de coincidir** (en contraste, `#product_description ~ p` y `following-sibling::p[1]` sí lo saltan y encuentran el primer `<p>`).
+  - *Envoltorio padre nuevo* (p. ej. `<div class="description-body"><p>...</p></div>` tras `#product_description`): tanto `+ p` como `~ p` y sus equivalentes XPath dejarán de coincidir porque `<p>` ya no es hermano directo de `#product_description`.
 
 ### 2.5 `price` (precio con impuestos) y `currency`
-- **Selector CSS primario (tabla):** `table.table.table-striped tr` (fila con `th == "Price (incl. tax)"` → `td`)
+- **Selector CSS primario (tabla):** `table.table.table-striped tr` (fila con `th` exacto `"Price (incl. tax)"` → `td`)
+- **XPath equivalente primario:** `.//table[contains(concat(' ', normalize-space(@class), ' '), ' table ') and contains(concat(' ', normalize-space(@class), ' '), ' table-striped ')]//tr[normalize-space(th)='Price (incl. tax)']/td`
 - **Selector CSS secundario (cabecera ficha):** `div.product_main p.price_color`
-- **XPath equivalente:** `.//table[contains(@class,'table-striped')]//tr[normalize-space(th)='Price (incl. tax)']/td`
+- **XPath equivalente secundario:** `.//div[contains(concat(' ', normalize-space(@class), ' '), ' product_main ')]//p[contains(concat(' ', normalize-space(@class), ' '), ' price_color ')]`
 - **Supuestos:**
   1. Conforme a la Sección 8 de `05_web_scrapping.ipynb`, `price` corresponde al **precio con impuestos** (`Price (incl. tax)`). En las 7 fichas inspeccionadas `Tax` es `£0.00`, por lo que `Price (excl. tax)`, `Price (incl. tax)` y `div.product_main p.price_color` coinciden numéricamente, pero la regla prioriza `Price (incl. tax)` por contrato explícito.
   2. Los bytes HTTP están en UTF-8 y el carácter monetario es `£` (`U+00A3`), que se mapea a `currency = "GBP"`.
@@ -75,32 +85,33 @@ Todos los selectores siguientes fueron descubiertos e inspeccionados directament
 
 ### 2.6 `rating`
 - **Selector CSS:** `div.product_main p.star-rating` (atributo `@class`)
-- **XPath equivalente:** `.//div[contains(@class,'product_main')]//p[contains(@class,'star-rating')]/@class`
+- **XPath equivalente:** `.//div[contains(concat(' ', normalize-space(@class), ' '), ' product_main ')]//p[contains(concat(' ', normalize-space(@class), ' '), ' star-rating ')]/@class`
 - **Supuestos:**
   1. La valoración se codifica exclusivamente en la segunda clase CSS de `<p class="star-rating <Word>">`, donde `<Word>` pertenece al conjunto `{"One", "Two", "Three", "Four", "Five"}` (las etiquetas `<i>` internas no distinguen estrellas activas/inactivas en el HTML, solo visualmente por CSS).
-- **Ejemplo de fallo probable:** si las clases pasan a representarse como `data-rating="4"` o `star-rating-4` en lugar de palabras en inglés (`One`..`Five`), la búsqueda en el diccionario de clases devolverá `null`.
+- **Ejemplo de fallo probable:** si las clases pasan a representarse como `data-rating="4"` o `star-rating-4` en lugar de palabras en inglés (`One`..`Five`), la búsqueda en el diccionario de clases devolverá valor ausente (`None` en Python / `null` en JSON / `""` en CSV).
 
 ### 2.7 `available_stock`
-- **Selector CSS primario (tabla):** `table.table.table-striped tr` (fila con `th == "Availability"` → `td`)
+- **Selector CSS primario (tabla):** `table.table.table-striped tr` (fila con `th` exacto `"Availability"` → `td`)
+- **XPath equivalente primario:** `.//table[contains(concat(' ', normalize-space(@class), ' '), ' table ') and contains(concat(' ', normalize-space(@class), ' '), ' table-striped ')]//tr[normalize-space(th)='Availability']/td`
 - **Selector CSS secundario:** `div.product_main p.instock.availability`
-- **XPath equivalente:** `.//table[contains(@class,'table-striped')]//tr[normalize-space(th)='Availability']/td`
+- **XPath equivalente secundario:** `.//div[contains(concat(' ', normalize-space(@class), ' '), ' product_main ')]//p[contains(concat(' ', normalize-space(@class), ' '), ' instock ') and contains(concat(' ', normalize-space(@class), ' '), ' availability ')]`
 - **Supuestos:**
   1. El texto sigue el patrón `"In stock (N available)"` (ej. `"In stock (1 available)"`, `"In stock (20 available)"`), de donde se extrae el entero `N >= 0`.
-  2. Debe distinguirse `0` (ej. `"Out of stock"` o `"(0 available)"`) de desconocido (`null` cuando no consta cifra ni estado interpretable).
-- **Ejemplo de fallo probable:** si el sitio cambia el texto a `"Available"` sin paréntesis numéricos (como ocurre en las tarjetas del catálogo `"In stock"`), el patrón `\((\d+)\s+available\)` no encontrará cantidad y deberá devolver `null` en lugar de inventar `1` o `0`.
+  2. Debe distinguirse `0` (ej. `"Out of stock"` o `"(0 available)"`) de desconocido (`None` en Python / `null` en JSON / `""` en CSV cuando no consta cifra ni estado interpretable).
+- **Ejemplo de fallo probable:** si el sitio cambia el texto a `"Available"` sin paréntesis numéricos (como ocurre en las tarjetas del catálogo `"In stock"`), el patrón `\((\d+)\s+available\)` no encontrará cantidad y deberá devolver valor ausente (`None` en Python / `null` en JSON / `""` en CSV) en lugar de inventar `1` o `0`.
 
 ### 2.8 `number_of_reviews`
-- **Selector CSS:** `table.table.table-striped tr` (fila con `th == "Number of reviews"` → `td`)
-- **XPath equivalente:** `.//table[contains(@class,'table-striped')]//tr[normalize-space(th)='Number of reviews']/td`
+- **Selector CSS:** `table.table.table-striped tr` (fila con `th` exacto `"Number of reviews"` → `td`)
+- **XPath equivalente:** `.//table[contains(concat(' ', normalize-space(@class), ' '), ' table ') and contains(concat(' ', normalize-space(@class), ' '), ' table-striped ')]//tr[normalize-space(th)='Number of reviews']/td`
 - **Supuestos:**
   1. La fila `Number of reviews` contiene un entero no negativo (`"0"`, `"1"`, etc.).
-- **Ejemplo de fallo probable:** si la tabla omite la fila cuando hay cero reseñas o cambia el texto a `"Reviews (0)"`, el empate exacto `th == "Number of reviews"` fallará y el parser debe registrar `null` (no asumir `0` sin evidencia si la fila falta).
+- **Ejemplo de fallo probable:** si la tabla omite la fila cuando hay cero reseñas o cambia el texto a `"Reviews (0)"`, el empate exacto `th == "Number of reviews"` fallará y el parser debe registrar valor ausente (`None` en Python / `null` en JSON / `""` en CSV; no asumir `0` sin evidencia si la fila falta).
 
 ### 2.9 `image_url`
 - **Selector CSS:** `#product_gallery img` (atributo `@src`, resuelto con `urllib.parse.urljoin(source_url, src)`)
-- **XPath equivalente:** `.//div[@id='product_gallery']//img/@src`
+- **XPath equivalente:** `.//*[@id='product_gallery']//img/@src`
 - **Supuestos:**
-  1. La portada principal de la ficha está en `<div id="product_gallery">` con ruta relativa `../../media/cache/...jpg` que resuelve contra `source_url` hacia `https://books.toscrape.com/media/cache/...jpg`.
+  1. La portada principal de la ficha está dentro de un elemento con `id="product_gallery"` (actualmente `<div>`, pero se usa `//*[@id=...]` en XPath para igualar `#product_gallery` en CSS independientemente de la etiqueta) con ruta relativa `../../media/cache/...jpg` que resuelve contra `source_url` hacia `https://books.toscrape.com/media/cache/...jpg`.
   2. **No** se reutiliza la URL de miniatura del catálogo (`article.product_pod div.image_container img`), ya que en la inspección real se comprobó que apunta a un archivo de caché distinto (ej. Book 6: `9f/59/9f59...jpg` en catálogo vs. `9f/58/9f58...jpg` en ficha).
 - **Ejemplo de fallo probable:** si `#product_gallery` incorpora múltiples imágenes en el carrusel o cambia el atributo a carga diferida `data-src`, tomar `src` sin verificar devolvería un *placeholder* o una imagen secundaria.
 
@@ -112,15 +123,20 @@ Todos los selectores siguientes fueron descubiertos e inspeccionados directament
 
 1. **Decodificación UTF-8 explícita:** leer bytes crudos (`resp.content` / archivos en `data/raw/books/`) y decodificar estrictamente en `UTF-8` (nunca confiar en `requests.Response.text` cuando falte `charset` en `Content-Type`).
 2. **Normalización de espacios en blanco (`title`, `category`, `description`):** colapsar secuencias de espacios, tabuladores y saltos de línea mediante `" ".join(text.split())` después de eliminar etiquetas HTML (sin HTML residual). En `description`, conservar intacta la puntuación, comillas tipográficas, guiones largos (`—`) y contenido textual completo (sin resumir ni editar repeticiones del sitio origen).
-3. **Nulos en CSV:** representar cualquier campo ausente o no extraíble como cadena vacía `""` en CSV (`None` en Python/JSON), **distinguiendo estrictamente `0` de desconocido (`null`)** en `available_stock` y `number_of_reviews`.
+3. **Representación de valores nulos por formato:** distinguir explícitamente entre el valor ausente en cada capa y el número real `0` (en `available_stock` y `number_of_reviews`):
+   | Capa / Formato | Representación de valor ausente | Valor numérico cero |
+   |---|---|---|
+   | **Python** (en memoria) | `None` | `0` |
+   | **JSON / JSONL** (serialización) | `null` | `0` |
+   | **CSV** (UTF-8) | cadena vacía `""` | `"0"` |
 4. **Identificador `book_id` (UPC):** conservar siempre como cadena (`str`) con `strip()`, evitando cualquier conversión numérica que elimine ceros iniciales o falle en UPCs hexadecimales.
 5. **Precio y moneda (`price`, `currency`):**
    - Extraer `Price (incl. tax)` (respaldo `div.product_main p.price_color` si coincide).
-   - Mapear `£` → `"GBP"` (y validar explícitamente otros símbolos ISO 4217 si aparecieran, devolviendo `null` si no hay símbolo reconocible).
+   - Mapear `£` → `"GBP"` (y validar explícitamente otros símbolos ISO 4217 si aparecieran, devolviendo ausente —`None` en Python / `null` en JSON / `""` en CSV— si no hay símbolo reconocible).
    - Normalizar `price` como decimal no negativo con punto decimal y dos decimales (`"26.08"`, `Decimal` / `float >= 0`).
-6. **Valoración (`rating`):** mapear la clase de estrella mediante `{"One": 1, "Two": 2, "Three": 3, "Four": 4, "Five": 5}` → entero `1..5`; `null` si falta o no pertenece al mapa.
-7. **Stock disponible (`available_stock`):** aplicar regex `r"\((\d+)\s+available\)"` (insensible a mayúsculas) sobre el campo de disponibilidad de la ficha → `int(match.group(1))`; si indica explícitamente sin existencias (`out of stock` sin cifra), consensuar si se mapea a `0` o `null`, y si solo dice `"In stock"` sin número devolver `null`.
-8. **Reseñas (`number_of_reviews`):** validar dígitos enteros `>= 0` (`int`); si no es numérico entero no negativo, devolver `null`.
+6. **Valoración (`rating`):** mapear la clase de estrella mediante `{"One": 1, "Two": 2, "Three": 3, "Four": 4, "Five": 5}` → entero `1..5`; si falta o no pertenece al mapa, `None` en Python / `null` en JSON / `""` en CSV.
+7. **Stock disponible (`available_stock`):** aplicar regex `r"\((\d+)\s+available\)"` (insensible a mayúsculas) sobre el campo de disponibilidad de la ficha → `int(match.group(1))`; si indica explícitamente sin existencias (`out of stock` sin cifra), consensuar si se mapea a `0` o ausente (`None` / `null` / `""`), y si solo dice `"In stock"` sin número devolver ausente (`None` en Python / `null` en JSON / `""` en CSV).
+8. **Reseñas (`number_of_reviews`):** validar dígitos enteros `>= 0` (`int`); si no es numérico entero no negativo, devolver ausente (`None` en Python / `null` en JSON / `""` en CSV).
 9. **URL de portada (`image_url`):** resolver `urllib.parse.urljoin(source_url, raw_src.strip())` para obtener URL `https://` absoluta sin parámetros de seguimiento y **sin descargar la imagen**.
 
 ---
