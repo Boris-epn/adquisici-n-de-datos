@@ -14,7 +14,7 @@ Este archivo registra la trazabilidad de especificaciones, Pull Requests, revisi
 
 | Módulo | Desarrollador | Revisor | Issue | PR | Revisión / Decisión | Pruebas propias e independientes | Commit integrado | Estado |
 |---|---|---|---|---|---|---|---|---|
-| **M1. Crawler** | `BrandonFreire` | `Boris-epn` | Pendiente | Pendiente | Pendiente | Pendiente | Pendiente | Por iniciar |
+| **M1. Crawler** | `BrandonFreire` | `Boris-epn` | `#1` | Pendiente (rama `feature/m1-crawler`) | Pendiente de revisión de `Boris-epn` | Offline pytest (`53 passed, 1 skipped bs4 opcional local`; `29 setup tests`); ejecución local `50 páginas / 1.000 URLs únicas` | Pendiente | Listo para PR |
 | **M2. Downloader** | `Boris-epn` | `BrandonFreire` | Pendiente | Pendiente | Pendiente | Pendiente | Pendiente | Por iniciar |
 | **M3. Extractor clásico** | `BrandonFreire` | `Boris-epn` | Pendiente | Pendiente | Pendiente | Pendiente | Pendiente | Por iniciar |
 | **M4. Extractor LLM** | `Boris-epn` | `BrandonFreire` | Pendiente | Pendiente | Pendiente | Pendiente | Pendiente | Por iniciar |
@@ -56,3 +56,26 @@ Este archivo registra la trazabilidad de especificaciones, Pull Requests, revisi
   - `https://books.toscrape.com/robots.txt` verificado en vivo: HTTP `404` (`nginx/1.21.6`, `153` bytes, `2026-12-27T20:12:53Z`).
   - Inspección secuencial en vivo (`2026-12-27T20:12–20:16Z`) por HTTP crudo (`requests`) y DOM headless de Microsoft Edge (`msedge.exe --headless=new --dump-dom`) sobre portada (`/`), `catalogue/page-2.html`, `catalogue/page-3.html`, categoría `Mystery` (`index.html` y página final `page-2.html` sin enlace `next`), 6 páginas de categoría adicionales y **7 fichas individuales de 7 categorías distintas** (`Travel`, `Mystery`, `Historical Fiction`, `Science`, `Poetry`, `Food and Drink`, `Default`): equivalencia del 100 % en atributos M1/M3 entre HTTP sin JS y DOM.
   - Verificación programática offline de selectores y reglas sobre las capturas reales guardadas y suite offline `python -m pytest -v` (`30/30` en verde).
+
+### M1. Crawler — Descubrimiento de URLs (`feature/m1-crawler`, Issue `#1`)
+
+- **Módulo / Tarea:** `M1 — Crawler (Descubrimiento de URLs)`
+- **Integrante:** `BrandonFreire` *(implementación y pruebas propias; pendiente revisión y pruebas independientes de `Boris-epn`)*
+- **Herramienta utilizada:** Asistencia de agente de codificación para redactar `docs/specifications/m1_crawler.md`, implementar `src/crawler.py` y construir la suite offline en `tests/test_crawler.py` a partir de `docs/architecture.md` y `notebooks/05_web_scrapping.ipynb` (Secciones 4 y 6).
+- **Resumen del prompt:** Diseñar la especificación con contrato congelado `M1 -> M2` (`data/processed/urls.csv` con `doc_id`, `source_url`, `catalogue_url`, `discovered_at`), implementar el crawler secuencial con cola FIFO, conjunto `visited`, limitación de tasa `>= 1.0 s`, `Retry-After`, decodificación UTF-8 explícita y pruebas 100 % offline con fixtures locales y mocks.
+- **Sugerencias aceptadas:**
+  - Recorrido secuencial estricto mediante `collections.deque` y conjunto `visited` con canonicalización de raíz (`/`, `/index.html`, `/catalogue/page-1.html`) para cortar ciclos.
+  - Decodificación explícita desde bytes (`resp.content.decode("utf-8")`) y respaldo intacto de bytes en `data/raw/catalogue/page_XXX.html`.
+  - Validación de alcance de redirecciones con `allow_redirects=False` y verificación de host permitido antes de seguir cada salto.
+  - Soporte estricto de `Retry-After` tanto en segundos numéricos como en formato HTTP-date RFC junto con backoff exponencial acotado.
+  - Parser dual con `beautifulsoup4` (`lxml`/`html.parser`) y respaldo automático en stdlib `html.parser.HTMLParser` para mantener compatibilidad local y en CI.
+- **Sugerencias rechazadas o corregidas:**
+  - *Error de espacio de nombres de excepciones:* las pruebas offline detectaron referencia incorrecta en `requests` para `InvalidURL` / `URLRequired`; se corrigió a `requests.exceptions.InvalidURL` y `requests.exceptions.URLRequired`.
+  - *Validación de flotantes no finitos:* se añadió rechazo explícito (`math.isfinite`) ante valores `NaN` o `Inf` en parámetros de configuración (`delay_seconds`, `timeout_seconds`, `backoff_base`).
+  - *Evitación de doble espera en reintentos:* se ajustó el bucle de reintentos para no aplicar doblemente la pausa mínima tras una espera de backoff / `Retry-After`.
+  - *Filtrado de `href` solo fragmento (`#...`):* se descartaron enlaces puramente de ancla antes de `urllib.parse.urljoin` para evitar falsos positivos de fichas/paginación.
+  - *Corrección de fixture local:* se corrigió un enlace `next_href` relativo en una fixture de prueba para reflejar la profundidad real de `/catalogue/page-2.html`.
+  - *Cierre implícito de hermanos `<li>` en HTML5:* las pruebas adversariales detectaron que en `_CatalogueHTMLParser` (respaldo stdlib) un `<li>` sin etiqueta de cierre `</li>` antes de un `<li>` hermano no cerraba implícitamente al elemento previo (p. ej., `<li class="previous">...<li class="next">`); se añadió el cierre implícito conforme a HTML5.
+- **Evidencia de verificación independiente:**
+  - Suite offline `python -m pytest -v`: `82 passed, 1 skipped` en entorno local sin `bs4` (`53 passed, 1 skipped` de `tests/test_crawler.py` cubriendo paginación, ciclos, duplicados, redirecciones, entidades HTML, cierre implícito de `<li>`, UTF-8 `£`, rate limit `>= 1.0 s`, `Retry-After`, `404`, no-HTML y `OSError`; más `29 passed` de `tests/test_setup_config.py`).
+  - Ejecución secuencial única local de `python -m src.crawler` frente a `https://books.toscrape.com/`: `pages_crawled=50`, `unique_urls_found=1000`, `duplicates_discarded=0`, `errors=[]`, `count_difference=0`; verificado `data/processed/urls.csv` en UTF-8 sin BOM con exactamente 4 columnas (`doc_id`, `source_url`, `catalogue_url`, `discovered_at`) y cálculo determinista `hashlib.sha256(source_url.encode("utf-8")).hexdigest()[:16]`.
