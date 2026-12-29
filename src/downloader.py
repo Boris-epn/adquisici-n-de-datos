@@ -1,4 +1,3 @@
-"""Adquisición secuencial y reanudable de fichas HTML de Books to Scrape."""
 from __future__ import annotations
 
 import argparse
@@ -49,8 +48,9 @@ def load_manifest(path):
     by_id, by_url = {}, {}
     with path.open(encoding="utf-8-sig", newline="") as file:
         reader = csv.DictReader(file)
-        if reader.fieldnames is None or not REQUIRED.issubset(reader.fieldnames):
-            raise ValueError("El manifiesto no contiene todas las columnas requeridas")
+        missing = sorted(REQUIRED - set(reader.fieldnames or []))
+        if missing:
+            raise ValueError("Columnas requeridas ausentes: " + ", ".join(missing))
         duplicates = 0
         for line, row in enumerate(reader, 2):
             doc = (row.get("doc_id") or "").strip()
@@ -185,9 +185,10 @@ def run(config, session=None, sleep=time.sleep, clock=time.monotonic):
                         error = summary["stop_reason"]
                         break
                     if code in REDIRECTS:
-                        target = urljoin(url, response.headers.get("Location", ""))
+                        location = response.headers.get("Location", "").strip()
+                        target = urljoin(url, location)
                         redirects += 1
-                        if not response.headers.get("Location") or not allowed(target) or redirects > 5:
+                        if not location or not allowed(target) or redirects > 5:
                             error = "Redirección inválida, externa o límite excedido"
                             break
                         url = target
@@ -201,6 +202,8 @@ def run(config, session=None, sleep=time.sleep, clock=time.monotonic):
                         error = f"HTTP {code}"
                     elif response.headers.get("Content-Type", "").split(";")[0].strip().lower() != "text/html":
                         error = "Contenido no HTML"
+                    elif not response.content.strip():
+                        error = "Contenido HTML vacío"
                     else:
                         checksum = save_atomic(output, response.content)
                         row.update(status="downloaded", bytes=len(response.content),
