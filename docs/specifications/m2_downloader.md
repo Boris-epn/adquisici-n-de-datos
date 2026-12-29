@@ -8,7 +8,7 @@
 | Issue | #2 |
 | Desarrollador | Boris Garcés |
 | Revisor | Brandon Freire |
-| Estado | Borrador con decisiones acordadas por Boris y el asistente; pendiente de revisión de Brandon |
+| Estado | Revisada por `BrandonFreire` en PR `#12` (correcciones verificadas; lista para merge) |
 | Módulo anterior | M1 — Crawler |
 | Módulos posteriores | M3 — Extractor clásico y M4 — Extractor LLM |
 
@@ -211,7 +211,7 @@ Se actualizará `docs/review_log.md` con los datos de implementación, revisión
 
 ## 13. Decisiones funcionales acordadas
 
-Estas decisiones fueron acordadas por Boris y el asistente y están pendientes de revisión conjunta con Brandon.
+Estas decisiones fueron propuestas por `Boris-epn` y revisadas por `BrandonFreire` durante el PR `#12` (incluyendo las correcciones de `Location` en blanco, cuerpo HTTP `200` vacío y mensaje explícito de columnas faltantes).
 
 ### 13.1. Historial y campos del registro
 

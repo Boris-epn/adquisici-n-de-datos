@@ -1,3 +1,4 @@
+"""Adquisición secuencial y reanudable de fichas HTML de Books to Scrape."""
 from __future__ import annotations
 
 import argparse

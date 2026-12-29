@@ -14,8 +14,8 @@ Este archivo registra la trazabilidad de especificaciones, Pull Requests, revisi
 
 | Módulo | Desarrollador | Revisor | Issue | PR | Revisión / Decisión | Pruebas propias e independientes | Commit integrado | Estado |
 |---|---|---|---|---|---|---|---|---|
-| **M1. Crawler** | `BrandonFreire` | `Boris-epn` | `#1` | Pendiente (rama `feature/m1-crawler`) | Pendiente de revisión de `Boris-epn` | Offline pytest (`53 passed, 1 skipped bs4 opcional local`; `29 setup tests`); ejecución local `50 páginas / 1.000 URLs únicas` | Pendiente | Listo para PR |
-| **M2. Downloader** | `Boris-epn` | `BrandonFreire` | [#2](https://github.com/Boris-epn/adquisici-n-de-datos/issues/2) | PR de M2 abierto, enlace por añadir | Request changes: redirección en blanco y cuerpo vacío, documentación y pruebas | 109 pruebas offline en copia aislada; nueva revisión pendiente | Pendiente | Cambios solicitados en curso |
+| **M1. Crawler** | `BrandonFreire` | `Boris-epn` | [#1](https://github.com/Boris-epn/adquisici-n-de-datos/issues/1) | `#11` (`feature/m1-crawler`) | Aprobado y mezclado | Offline pytest (`53 passed, 1 skipped bs4 opcional local`; `29 setup tests`); ejecución local `50 páginas / 1.000 URLs únicas` | `a9493c7` | Integrado |
+| **M2. Downloader** | `Boris-epn` | `BrandonFreire` | [#2](https://github.com/Boris-epn/adquisici-n-de-datos/issues/2) | `#12` (`docs/m2-downloader-spec`) | Cambios verificados en `feff593` + limpieza documental; listo para merge | Offline pytest (`108 passed, 1 skipped bs4 opcional local` sobre `feff593`) + sondas independientes y lectura real de `urls.csv` de M1 | Pendiente | Listo para aprobación final |
 | **M3. Extractor clásico** | `BrandonFreire` | `Boris-epn` | Pendiente | Pendiente | Pendiente | Pendiente | Pendiente | Por iniciar |
 | **M4. Extractor LLM** | `Boris-epn` | `BrandonFreire` | Pendiente | Pendiente | Pendiente | Pendiente | Pendiente | Por iniciar |
 | **M5. Validación** | `BrandonFreire` | `Boris-epn` | Pendiente | Pendiente | Pendiente | Pendiente | Pendiente | Por iniciar |
@@ -60,34 +60,9 @@ Este archivo registra la trazabilidad de especificaciones, Pull Requests, revisi
 ### M1. Crawler — Descubrimiento de URLs (`feature/m1-crawler`, Issue `#1`)
 
 - **Módulo / Tarea:** `M1 — Crawler (Descubrimiento de URLs)`
-- **Integrante:** `BrandonFreire` *(implementación y pruebas propias; pendiente revisión y pruebas independientes de `Boris-epn`)*
+- **Integrante:** `BrandonFreire` *(revisado y mezclado en `main` por `Boris-epn` en PR `#11`, commit `a9493c7`)*
 - **Herramienta utilizada:** Asistencia de agente de codificación para redactar `docs/specifications/m1_crawler.md`, implementar `src/crawler.py` y construir la suite offline en `tests/test_crawler.py` a partir de `docs/architecture.md` y `notebooks/05_web_scrapping.ipynb` (Secciones 4 y 6).
 - **Resumen del prompt:** Diseñar la especificación con contrato congelado `M1 -> M2` (`data/processed/urls.csv` con `doc_id`, `source_url`, `catalogue_url`, `discovered_at`), implementar el crawler secuencial con cola FIFO, conjunto `visited`, limitación de tasa `>= 1.0 s`, `Retry-After`, decodificación UTF-8 explícita y pruebas 100 % offline con fixtures locales y mocks.
-- **Sugerencias aceptadas:**
- - Verificar mediante SHA-256 la integridad de un archivo antes de
-    reutilizarlo durante la reanudación.
- - Guardar primero los bytes recibidos en un archivo temporal y reemplazar
-   el archivo definitivo cuando la escritura se complete correctamente.
- - Utilizar respuestas HTTP y un reloj simulados para probar errores,
-   reintentos y tiempos de espera sin realizar solicitudes reales.
-- **Sugerencias rechazadas o corregidas:**
-  - Una redirección con el encabezado `Location` compuesto solo por
-    espacios podía generar una petición adicional y terminar registrada
-    incorrectamente como descarga exitosa.
-  - Una respuesta HTTP 200 con el cuerpo vacío podía guardarse y
-    registrarse como una ficha válida.
-- **Evidencia de verificación independiente:**
-  - Suite automatizada ejecutada localmente con `python -m pytest -q -p no:cacheprovider` en un directorio temporal aislado, con 109 pruebas aprobadas. Incluye pruebas de espera `Retry-After` para códigos 429 y 503, backoff exponencial (1/2/4 s) para códigos 500/502/504 y detención de 503 después de dos esperas por el umbral de tres respuestas. También se probaron hash alterado, manifiesto vacío, actualización fallida, UTF-8, redirecciones, duplicados, filas inválidas y CLI.
-  - Casos para archivos con hash alterado, manifiesto vacío, actualización fallida, UTF-8, redirecciones, duplicados, filas inválidas y CLI.
-  - 
-
-### M2. Downloader — adquisición de fichas (Issue #2)
-- **Módulo / Tarea:** `M2 — Downloader (Adquisición de Fichas)`
-- **Integrante:** `Boris Garcés` *(implementación y pruebas propias;)*
-- **Herramienta utilizada:** ChatGPT/Codex como apoyo para elaborar la
-  especificación, preparar la implementación inicial y ampliar las pruebas
-  automatizadas.
-- **Resumen del prompt:** Diseñar la arquitectura y la especificación de M2, implementar la adquisición de fichas HTML crudas desde `data/processed/urls.csv`, guardar los bytes en `data/raw/catalogue/page_XXX.html`, registrar resultados en `data/processed/downloaded.csv`, permitir reanudación, reintentos y límites, y probar casos de error sin red.
 - **Sugerencias aceptadas:**
   - Recorrido secuencial estricto mediante `collections.deque` y conjunto `visited` con canonicalización de raíz (`/`, `/index.html`, `/catalogue/page-1.html`) para cortar ciclos.
   - Decodificación explícita desde bytes (`resp.content.decode("utf-8")`) y respaldo intacto de bytes en `data/raw/catalogue/page_XXX.html`.
@@ -105,12 +80,23 @@ Este archivo registra la trazabilidad de especificaciones, Pull Requests, revisi
   - Suite offline `python -m pytest -v`: `82 passed, 1 skipped` en entorno local sin `bs4` (`53 passed, 1 skipped` de `tests/test_crawler.py` cubriendo paginación, ciclos, duplicados, redirecciones, entidades HTML, cierre implícito de `<li>`, UTF-8 `£`, rate limit `>= 1.0 s`, `Retry-After`, `404`, no-HTML y `OSError`; más `29 passed` de `tests/test_setup_config.py`).
   - Ejecución secuencial única local de `python -m src.crawler` frente a `https://books.toscrape.com/`: `pages_crawled=50`, `unique_urls_found=1000`, `duplicates_discarded=0`, `errors=[]`, `count_difference=0`; verificado `data/processed/urls.csv` en UTF-8 sin BOM con exactamente 4 columnas (`doc_id`, `source_url`, `catalogue_url`, `discovered_at`) y cálculo determinista `hashlib.sha256(source_url.encode("utf-8")).hexdigest()[:16]`.
 
+### M2. Downloader — Adquisición y almacenamiento del HTML (`docs/m2-downloader-spec`, Issue `#2`, PR `#12`)
 
-
-
-- **Integrante:** Boris-epn, con asistencia de ChatGPT/Codex para especificación, implementación inicial y ampliación de pruebas.
-- **Resumen de la solicitud:** leer el manifiesto M1, guardar bytes HTML, registrar resultados, permitir reanudación, reintentos y límites, y probar casos de error sin red.
-- **Sugerencias aceptadas:** reanudación con comprobación SHA-256, escritura temporal y reemplazo, pruebas con respuestas y reloj simulados.
-- **Revisión independiente reportada:** el revisor solicitó cambios por la aceptación de una redirección con Location en blanco y de un cuerpo HTTP 200 vacío. Ambos comportamientos se corrigieron en esta propuesta y se agregaron pruebas de regresión. La confirmación del revisor sobre las correcciones sigue pendiente.
-- **Verificación de la propuesta:** suite local python -m pytest -q -p no:cacheprovider con directorio temporal, en una copia aislada, 109 pruebas aprobadas. Incluye esperas Retry-After para 429 y 503, backoff 1/2/4 para 500/502/504 y detención de 503 después de dos esperas por el umbral de tres respuestas. También prueba hash alterado, manifiesto vacío, actualización fallida, UTF-8, redirecciones, duplicados, filas inválidas y CLI.
-- **Alcance y pendientes:** no se efectuó una adquisición real ni se han ejecutado las nuevas pruebas en la rama original. El asistente que ayudó con el código también escribió parte de las pruebas, por lo que estas no sustituyen la nueva revisión independiente de Brandon. Registrar el enlace del PR, los resultados del revisor y el commit integrado cuando estén disponibles.
+- **Módulo / Tarea:** `M2 — Downloader (Adquisición y almacenamiento del HTML)`
+- **Integrantes:** `Boris-epn` (implementación y pruebas) / `BrandonFreire` (revisión cruzada, sondas independientes y limpieza documental final).
+- **Herramienta utilizada:** ChatGPT/Codex (apoyo para especificación, implementación inicial y ampliación de pruebas de M2) y agente de codificación (apoyo para revisión cruzada, sondas de casos borde y ordenamiento documental).
+- **Resumen del prompt:** Elaborar `docs/specifications/m2_downloader.md` e implementar `src/downloader.py` para leer `data/processed/urls.csv` (conservando el `doc_id` de M1), guardar los bytes HTML originales en `data/raw/books/<doc_id>.html`, registrar éxitos y fallos en `data/processed/crawl_log.csv`, soportar reanudación por SHA-256, reintentos acotados con backoff y `Retry-After`, límites ante `429`/`503` y pruebas 100 % offline.
+- **Sugerencias aceptadas:**
+  - Reanudación con verificación SHA-256 antes de reutilizar un archivo existente (`reused`).
+  - Escritura atómica mediante archivo temporal (`tempfile.NamedTemporaryFile` + `fsync` + `os.replace`) conservando bytes crudos (`response.content`) y preservando la copia previa ante fallos con `--update`.
+  - Validación de manifiesto (columnas requeridas, conflictos `doc_id ↔ source_url`, duplicados e inválidos) y cabecera incompatible de `crawl_log.csv`.
+  - Pruebas offline con respuestas HTTP simuladas, reloj virtual y verificación explícita de esperas en `sleep(...)`.
+- **Sugerencias rechazadas o corregidas (tras revisión `Request changes` en PR `#12`):**
+  - *Redirección con `Location` en blanco (`"   "`):* anteriormente superaba la comprobación *truthy*, `urljoin(url, "   ")` devolvía la misma URL válida y realizaba una segunda petición innecesaria (`downloaded` en lugar de `failed`). Corregido con `.strip()` y validación explícita de cadena vacía.
+  - *Cuerpo HTTP `200 OK` vacío o solo espacios:* anteriormente se guardaba como ficha válida (`bytes=0`). Corregido rechazando `not response.content.strip()`.
+  - *Mensaje de columnas faltantes en `load_manifest()`:* ajustado para listar explícitamente las columnas ausentes (`sorted(REQUIRED - set(reader.fieldnames or []))`).
+  - *Ordenamiento documental en `docs/review_log.md`:* corregido el pegado accidental de M2 dentro del bloque de M1, eliminando duplicados y corrigiendo rutas erróneas (`data/raw/books/<doc_id>.html` y `data/processed/crawl_log.csv`).
+- **Evidencia de verificación independiente:**
+  - Suite completa `python -m pytest -v`: `108 passed, 1 skipped` (`109` recolectadas; omitida únicamente `test_parse_catalogue_page_bs4_and_stdlib_parity` por ausencia local de `bs4`). Incluye pruebas de `Location` en blanco, cuerpo vacío/espacios, `Retry-After: 7` en `429` y `503`, backoff exponencial `[1, 2, 4]` en `500`/`502`/`504`, corte en `503` tras 3 respuestas consecutivas (`[1, 2]`), hash alterado, manifiesto vacío, `--update` fallido preservando copia previa, bytes UTF-8 crudos (`£51.77`), redirección relativa y 6.ª redirección rechazada, duplicados/inválidos, CLI `main()` y columnas faltantes nombradas.
+  - Verificación de interoperabilidad real M1 → M2 con `load_manifest()` sobre `data/processed/urls.csv` (`1000` válidas, `0` inválidas, `0` duplicadas, conservando `doc_id` de M1) y sondas adversariales offline de casos límite.
+  - Alcance pendiente conocido (documentado en PR `#12`): adquisición real completa con M2 aún no ejecutada y argumentos CLI/dotenv para `delay`/`timeout`/`retries` no incluidos en esta versión.
