@@ -250,4 +250,4 @@ Estas decisiones fueron propuestas por `Boris-epn` y revisadas por `BrandonFreir
 - El denominador es el número de `source_url` únicas correspondientes a pares válidos en el manifiesto. El numerador es el número de esas URLs con HTML válido al finalizar, incluyendo descargas y copias reutilizadas verificadas. Se reportan las filas duplicadas e inválidas.
 - La ejecución predeterminada será `python -m src.downloader` desde la raíz. Permitirá cambiar las rutas y solicitar expresamente la actualización de archivos.
 - El resumen mostrará URLs únicas, descargas, reutilizaciones, fallos, pendientes y cobertura. Si el manifiesto es válido y está vacío, se informa que la cobertura no es calculable y se retorna 0.
-- Se retorna 0 si todas las URLs válidas se procesaron sin fallos. Se retorna 1 si hubo fallos, detención por limitación o si no pudo completarse la operación.
+- Se retorna 0 si todas las URLs válidas se procesaron sin fallos. Se retorna 1 si hubo fallos, detención por limitación o si no pudo completarse la operación .
