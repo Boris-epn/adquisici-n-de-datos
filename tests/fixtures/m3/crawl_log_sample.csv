@@ -1,0 +1,3 @@
+doc_id,source_url,status,http_status,content_type,bytes_written,sha256,error,attempted_at
+book_full_utf8,https://books.toscrape.com/catalogue/forever-and-forever_894/index.html,downloaded,200,text/html,2100,deadbeef,,2026-12-28T18:40:00+00:00
+book_partial_edge_cases,https://books.toscrape.com/catalogue/partial-book_5/index.html,failed,200,text/html,1200,,truncated html,2026-12-28T18:40:05+00:00
