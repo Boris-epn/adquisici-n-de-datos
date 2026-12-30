@@ -1,0 +1,5 @@
+doc_id,source_url,catalogue_url,discovered_at
+book_full_utf8,https://books.toscrape.com/catalogue/forever-and-forever_894/index.html,https://books.toscrape.com/,2026-12-28T18:39:03+00:00
+book_no_description_zero_stock,https://books.toscrape.com/catalogue/collector-edition_2/index.html,https://books.toscrape.com/,2026-12-28T18:39:04+00:00
+book_inline_tags_and_out_of_stock,https://books.toscrape.com/catalogue/inline-poem_3/index.html,https://books.toscrape.com/,2026-12-28T18:39:05+00:00
+book_duplicate_upc,https://books.toscrape.com/catalogue/duplicate-upc_4/index.html,https://books.toscrape.com/,2026-12-28T18:39:06+00:00

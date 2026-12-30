@@ -45,7 +45,6 @@ REQUIRED_DIRS: tuple[str, ...] = (
 )
 
 PREMATURE_IMPLEMENTATION_FILES: tuple[str, ...] = (
-    "src/classical_scraper.py",
     "src/llm_scraper.py",
     "src/validation.py",
     "src/corpus.py",
