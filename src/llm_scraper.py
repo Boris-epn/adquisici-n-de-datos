@@ -44,7 +44,9 @@ de tres letras mayúsculas (por ejemplo, GBP); no devuelvas el símbolo monetari
 Para currency, la evidencia debe ser el símbolo o texto monetario literal del HTML. 
 Para description utiliza el texto literal del HTML, no el texto renderizado. No devuelvas ningún otro texto fuera del JSON.
 Para los campos main_theme, secondary_themes, keywords, target_audience, utiliza el contexto del libro y rellénalos"""
-resultados = {}
+resultados_limpios = {}
+llm_evidence = {}
+books_enriched = {}
 cantidad = 0
 invalidos = []
 elementos_duplicados =0
@@ -279,7 +281,9 @@ def validar_y_limpiar_json(respuesta_raw: str, html_content: str):
     if errores:
         return False, errores, None
 
-    return True, [], {"campos": campos_limpios, "evidencias": evidencias_limpias}
+    campos_enriquecidos = dict(campos_raw)
+    campos_enriquecidos.update(campos_limpios)
+    return True, [], {"campos": campos_enriquecidos, "evidencias": evidencias_limpias}
 
 
 # Extrae y valida las respuestas del modelo para cada doc_id del CSV.
@@ -317,7 +321,13 @@ with csv_path.open(mode="r", encoding="utf-8") as f:
                         "source_url": fila["source_url"].strip(),
                         "scraped_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
                     })
-                    resultados[doc_id] = datos_limpios
+                    resultados_limpios[doc_id] = {
+                        campo: datos_limpios["campos"][campo]
+                        for campo in datos_limpios["campos"]
+                        if campo in CLAVES_INTERNAS
+                    }
+                    llm_evidence[doc_id] = datos_limpios["evidencias"]
+                    books_enriched[doc_id] = datos_limpios["campos"]
 
                     print(f"[OK] {doc_id} (intento {intento})")
                     exito = True
@@ -342,8 +352,13 @@ with csv_path.open(mode="r", encoding="utf-8") as f:
         if not exito:
             print(f"[X] {doc_id} agotó los {MAX_REINTENTOS} intentos.")
 
-with (project_root / "resultados_limpios.json").open("w", encoding="utf-8") as out:
-    json.dump(resultados, out, ensure_ascii=False, indent=4)
+for nombre_archivo, datos in (
+    ("resultados_limpios.json", resultados_limpios),
+    ("llm_evidence.json", llm_evidence),
+    ("books_enriched.json", books_enriched),
+):
+    with (project_root / nombre_archivo).open("w", encoding="utf-8") as out:
+        json.dump(datos, out, ensure_ascii=False, indent=4)
 
 with (project_root / "errores_log.json").open("w", encoding="utf-8") as err_out:
     json.dump(log_errores, err_out, ensure_ascii=False, indent=4)
