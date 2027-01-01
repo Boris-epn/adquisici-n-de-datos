@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>{{TITLE}} | Books to Scrape - Sandbox</title>
+</head>
+<body>
+  <ul class="breadcrumb">
+    <li><a href="../../index.html">Home</a></li>
+    <li><a href="../books/index.html">Books</a></li>
+    <li><a href="../category/books/cat/index.html">{{CATEGORY}}</a></li>
+    <li class="active">{{TITLE}}</li>
+  </ul>
+  <article class="product_page">
+    <div class="row">
+      <div class="col-sm-6">
+        <div id="product_gallery" class="carousel">
+          <div class="thumbnail">
+            <div class="carousel-inner">
+              <div class="item active">
+                <img src="{{REL_IMAGE_URL}}" alt="{{TITLE}}" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="col-sm-6 product_main">
+        <h1>{{TITLE}}</h1>
+        <p class="price_color">£{{PRICE}}</p>
+        <p class="instock availability"><i class="icon-ok"></i> In stock ({{STOCK}} available)</p>
+        <p class="star-rating {{RATING_WORD}}"></p>
+      </div>
+    </div>
+    <div id="product_description" class="sub-header">
+      <h2>Product Description</h2>
+    </div>
+    <p>{{DESCRIPTION}}</p>
+    <div class="sub-header">
+      <h2>Product Information</h2>
+    </div>
+    <table class="table table-striped">
+      <tr><th>UPC</th><td>{{BOOK_ID}}</td></tr>
+      <tr><th>Product Type</th><td>Books</td></tr>
+      <tr><th>Price (excl. tax)</th><td>£{{PRICE}}</td></tr>
+      <tr><th>Price (incl. tax)</th><td>£{{PRICE}}</td></tr>
+      <tr><th>Tax</th><td>£0.00</td></tr>
+      <tr><th>Availability</th><td>In stock ({{STOCK}} available)</td></tr>
+      <tr><th>Number of reviews</th><td>{{REVIEWS}}</td></tr>
+    </table>
+  </article>
+</body>
+</html>
