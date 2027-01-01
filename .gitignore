@@ -42,3 +42,11 @@ data/raw/*
 data/processed/*
 !data/processed/.gitkeep
 !data/processed/**/.gitkeep
+# M4 entregables (muestra de 50 fichas)
+!data/processed/books_llm.csv
+!data/processed/llm_evidence.jsonl
+!data/processed/books_enriched.jsonl
+/books_enriched.json
+/llm_evidence.json
+/errores_log.json
+/resultados_limpios.json

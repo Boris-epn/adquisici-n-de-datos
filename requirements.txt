@@ -22,7 +22,8 @@ scikit-learn>=1.4
 rank-bm25>=0.2.2
 matplotlib>=3.8
 jupyter>=1.0
-
+# Modelo llm con openrouter
+openai>=1.0
 # ------------------------------------------------------------------------------
 # Dependencias de cliente LLM / Embeddings (M4 / M7) — Marcador neutro
 # Boris-epn elegirá el cliente o librería LLM (p. ej. cliente local Ollama o SDK
