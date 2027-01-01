@@ -1,5 +1,6 @@
 """Pruebas offline de validación literal de M4, sin importar el script ejecutable."""
 import ast
+import csv
 import copy
 import html
 import json
@@ -141,15 +142,13 @@ def test_campo_ausente_es_nulo(validar):
     assert ok and resultado["campos"]["description"] is None
 
 
-@pytest.mark.xfail(strict=True, reason="La implementación actual conserva image_url relativa")
-def test_resultado_final_debe_incluir_url_absoluta(validar):
-    ok, _, resultado = verificar(validar, copy.deepcopy(BASE))
-    assert ok
-    url = urlsplit(resultado["campos"]["image_url"])
-    assert url.scheme in {"http", "https"} and url.netloc
+def test_resultado_final_debe_incluir_url_absoluta(tmp_path, monkeypatch):
+    preparar_ejecucion_simulada(tmp_path, monkeypatch, [json.dumps(BASE, ensure_ascii=False)])
+    with (tmp_path / "data" / "processed" / "books_llm.csv").open(encoding="utf-8", newline="") as f:
+        row = next(csv.DictReader(f))
+    url = urlsplit(row["image_url"])
+    assert url.scheme in ("http", "https") and url.netloc
 
-
-@pytest.mark.xfail(strict=True, reason="find_next('p') puede cruzar límites estructurales de la descripción")
 def test_descripcion_no_cruza_encabezado_siguiente(validar):
     entrada = copy.deepcopy(BASE)
     entrada["campos"]["description"] = None
@@ -195,6 +194,8 @@ def preparar_ejecucion_simulada(tmp_path, monkeypatch, respuestas, incluir_html=
     monkeypatch.setattr(time, "sleep", lambda seconds: None)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.setenv("LLM_API_KEY", "clave-de-prueba-sin-red")
+    monkeypatch.setenv("LLM_BASE_URL", "https://example.test/v1")
+    monkeypatch.setenv("LLM_MODEL", "test-model")
     runpy.run_path(str(script), run_name="__main__")
     return llamadas
 
@@ -204,30 +205,29 @@ def test_ejecucion_reintenta_json_invalido_y_guarda_resultado(tmp_path, monkeypa
         tmp_path, monkeypatch, ["{invalido", json.dumps(BASE, ensure_ascii=False)]
     )
     assert len(llamadas) == 2
-    resultados = json.loads((tmp_path / "resultados_limpios.json").read_text(encoding="utf-8"))
-    errores = json.loads((tmp_path / "errores_log.json").read_text(encoding="utf-8"))
-    assert resultados["ejemplo"]["campos"]["doc_id"] == "ejemplo"
+    resultados = {row["doc_id"]: row for row in csv.DictReader((tmp_path / "data" / "processed" / "books_llm.csv").open(encoding="utf-8", newline=""))}
+    errores = json.loads((tmp_path / "data" / "processed" / "errores_log.json").read_text(encoding="utf-8"))
+    assert resultados["ejemplo"]["doc_id"] == "ejemplo"
+    assert resultados["ejemplo"]["source_url"].startswith("https://")
+    assert resultados["ejemplo"]["scraped_at"]
     assert errores[0]["intento"] == 1
     assert "JSON inválido" in errores[0]["errores"][0]
 
 
-@pytest.mark.xfail(strict=True, reason="El script actual no conserva fila cuando no existe el HTML")
 def test_ejecucion_conserva_ficha_si_falta_html(tmp_path, monkeypatch):
     llamadas = preparar_ejecucion_simulada(tmp_path, monkeypatch, [], incluir_html=False)
     assert not llamadas
-    resultados = json.loads((tmp_path / "resultados_limpios.json").read_text(encoding="utf-8"))
+    resultados = {row["doc_id"]: row for row in csv.DictReader((tmp_path / "data" / "processed" / "books_llm.csv").open(encoding="utf-8", newline=""))}
     assert "ejemplo" in resultados
 
 
-@pytest.mark.xfail(strict=True, reason="El script actual no conserva fila cuando se agotan reintentos")
 def test_ejecucion_conserva_ficha_si_agota_reintentos(tmp_path, monkeypatch):
     llamadas = preparar_ejecucion_simulada(tmp_path, monkeypatch, [TimeoutError("timeout")] * 3)
     assert len(llamadas) == 3
-    resultados = json.loads((tmp_path / "resultados_limpios.json").read_text(encoding="utf-8"))
+    resultados = {row["doc_id"]: row for row in csv.DictReader((tmp_path / "data" / "processed" / "books_llm.csv").open(encoding="utf-8", newline=""))}
     assert "ejemplo" in resultados
 
 
-@pytest.mark.xfail(strict=True, reason="Todavía no se generan los archivos finales de la actividad")
 def test_ejecucion_genera_entregables_requeridos(tmp_path, monkeypatch):
     preparar_ejecucion_simulada(tmp_path, monkeypatch, [json.dumps(BASE, ensure_ascii=False)])
     assert list(tmp_path.rglob("books_llm.csv"))
@@ -235,7 +235,6 @@ def test_ejecucion_genera_entregables_requeridos(tmp_path, monkeypatch):
     assert list(tmp_path.rglob("books_enriched.jsonl"))
 
 
-@pytest.mark.xfail(strict=True, reason="El prompt no indica explícitamente ignorar instrucciones contenidas en el HTML")
 def test_prompt_indica_tratar_html_como_datos():
     arbol = ast.parse(SCRIPT.read_text(encoding="utf-8"))
     prompt = next(

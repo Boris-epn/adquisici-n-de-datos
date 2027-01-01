@@ -45,7 +45,6 @@ REQUIRED_DIRS: tuple[str, ...] = (
 )
 
 PREMATURE_IMPLEMENTATION_FILES: tuple[str, ...] = (
-    "src/llm_scraper.py",
     "src/validation.py",
     "src/corpus.py",
     "src/retrieval.py",
@@ -133,7 +132,8 @@ def test_gitignore_rules() -> None:
 
 
 def test_env_example_neutral_placeholders_and_no_real_env() -> None:
-    assert not (REPO_ROOT / ".env").exists(), ".env with real credentials must not be committed"
+    import subprocess
+    assert not subprocess.run(["git", "ls-files", "--", ".env"], cwd=REPO_ROOT, capture_output=True, text=True, check=True).stdout.strip(), ".env must not be tracked"
 
     content = _read_text(".env.example")
     _assert_no_secrets(content, ".env.example")
@@ -151,7 +151,7 @@ def test_env_example_neutral_placeholders_and_no_real_env() -> None:
         assert env_map[required_key] == "", f"{required_key} in .env.example must have an empty placeholder value"
 
 
-def test_requirements_txt_includes_pytest_and_stays_llm_neutral() -> None:
+def test_requirements_txt_includes_pytest_and_openai() -> None:
     content = _read_text("requirements.txt")
     _assert_no_secrets(content, "requirements.txt")
 
@@ -166,10 +166,9 @@ def test_requirements_txt_includes_pytest_and_stays_llm_neutral() -> None:
 
     assert "pytest" in active_packages, "requirements.txt must include pytest as an active dependency"
 
-    for llm_pkg in ACTIVE_LLM_PROVIDER_PACKAGES:
-        assert llm_pkg not in active_packages, (
-            f"requirements.txt must keep LLM provider package {llm_pkg!r} commented/neutral until M4"
-        )
+    assert "openai" in active_packages
+    assert re.search(r"(?im)^\s*openai\s*>=\s*1\.0\s*(?:#.*)?$", content)
+
 
 
 def test_ci_workflow_defines_test_job_offline_without_secrets() -> None:
