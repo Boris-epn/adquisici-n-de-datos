@@ -1533,7 +1533,7 @@ def _generate_chart(
         "M3 Original\n(10 fichas)",
         "M3 Variantes\n(10 HTML)",
         "M4 Original\n(ref. norm.)",
-        "M4 Variantes\n(sin API)",
+        "M4 Variantes\n(10 HTML)" if m4_robustness.status == "ok" else "M4 Variantes\n(sin API)",
     ]
     rob_vals = [
         m3_orig_acc,

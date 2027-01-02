@@ -16,9 +16,9 @@
 | Valores inventados (`invented`) | 0 | 0 | 0 |
 | Tasa de valores sin evidencia | N/A | 0.00% (0/500) | 0.00% (0/500) |
 | Errores de ejecución (docs) | 0 | 0 | 0 |
-| Latencia media (s/doc) | 0.00724 s (medido en proceso) | 5.43 s* (proxy Δt `scraped_at`) | 5.43 s* (proxy Δt `scraped_at`) |
-| Latencia mediana (s/doc) | 0.00549 s (medido en proceso) | 4.00 s* (proxy Δt `scraped_at`) | 4.00 s* (proxy Δt `scraped_at`) |
-| Alcance temporal medido | 0.362 s (50 fichas) / 22.0 s (1000 en CSV) | 266.0 s (50 fichas, 5.32 s/doc amort.) | 266.0 s (50 fichas, 5.32 s/doc amort.) |
+| Latencia media (s/doc) | 0.00644 s (medido en proceso) | 5.43 s* (proxy Δt `scraped_at`) | 5.43 s* (proxy Δt `scraped_at`) |
+| Latencia mediana (s/doc) | 0.00475 s (medido en proceso) | 4.00 s* (proxy Δt `scraped_at`) | 4.00 s* (proxy Δt `scraped_at`) |
+| Alcance temporal medido | 0.322 s (50 fichas) / 22.0 s (1000 en CSV) | 266.0 s (50 fichas, 5.32 s/doc amort.) | 266.0 s (50 fichas, 5.32 s/doc amort.) |
 | Costo API por documento | $0.00 (ejecución local CPU) | N/A (no medido en artefactos congelados de M4) | N/A (no medido en artefactos congelados de M4) |
 
 *Nota sobre latencia M4:* `src/llm_scraper.py` registró `scraped_at` al inicio de cada iteración (resolución 1 s) sin loguear duración de cada llamada ni consumo de tokens; los valores de latencia de M4 son proxies derivados de `scraped_at`.
@@ -103,9 +103,9 @@
 | Método | Original (10 fichas) | Modificado (10 variantes) | $\Delta Accuracy$ | Estado |
 |---|---:|---:|---:|---|
 | M3 (Clásico congelado) | 100.00% (100/100) | 89.00% (89/100) | -11.00 pp | Ejecutado en proceso |
-| M4 (LLM congelado, desc. norm.) | 100.00% (ref. congelada) | N/D (no disponible) | N/D | `unavailable` |
+| M4 (LLM congelado, desc. norm.) | 100.00% | 30.00% | -70.00 pp | Ejecutado en vivo |
 
-> **Limitación documentada para M4 en robustez:** Credenciales o configuración LLM ausentes en entorno y .env (LLM_API_KEY/OPENROUTER_API_KEY, LLM_BASE_URL, LLM_MODEL). Se reportan las métricas de M4 congelado sobre las 10 fichas originales como línea base de referencia; no es posible ejecutar M4 sobre las 10 variantes HTML perturbadas ni calcular ΔAccuracy empírico para M4 sin acceso a la API/modelo.
+> **Diagnóstico del `30.00%` en M4 (variantes):** de las 10 variantes ejecutadas en vivo, **3/10 (`T02`, `T06`, `T09`) obtuvieron `30/30` (`100%`)** y **7/10 (`T01`, `T03`, `T04`, `T05`, `T07`, `T08`, `T10`) terminaron como `execution_errors`** (`70` campos `omitted` en el denominador de `100`, `0` `erroneous`, `0` `invented`). La causa no es la incapacidad del LLM para leer el HTML modificado, sino la compuerta de posvalidación en `src/llm_scraper.py::validar_y_limpiar_json()`, que depende de selectores CSS rígidos en `obtener_fuentes_campos()` (`div.product_main h1`, `#product_description`, `ul.breadcrumb li a[2]`, `div.product_main p.star-rating`, `#product_gallery img[src]`). En `T02` (renombrado de `table.table.table-striped`), `obtener_fuentes_campos()` usa `table tr`, por lo que M4 sí pasó mientras M3 falló; en las otras 7 variantes alteradas, los selectores rígidos devolvieron vacío o desplazado (`category='Books'` en `T04`) y rechazaron el documento completo.
 
 ## 5. Análisis de Errores Concretos con Evidencia HTML
 
