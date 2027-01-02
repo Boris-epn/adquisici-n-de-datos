@@ -1,0 +1,6 @@
+query_id,query,intent
+q1,graphic novels about superheroes,Find illustrated stories centered on superheroes.
+q2,books explaining the universe and cosmology,Find nonfiction that explains the universe and its physical structure.
+q3,true stories of disasters at sea,Find nonfiction accounts of maritime disasters.
+q4,young adult fiction about love and family,Find fiction for young adults exploring romantic or family relationships.
+q5,cookbooks for home cooking,Find collections of recipes intended for home cooks.
