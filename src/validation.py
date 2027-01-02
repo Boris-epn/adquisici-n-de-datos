@@ -216,7 +216,7 @@ class RobustnessResult:
     """Paired original vs. perturbed HTML robustness result for one method."""
 
     method: str
-    status: str  # ok | unavailable | error
+    status: str  # ok | partial_error | unavailable | error
     sample_doc_ids: list[str]
     original_metrics_strict: MethodMetrics | None
     modified_metrics_strict: MethodMetrics | None
@@ -227,6 +227,9 @@ class RobustnessResult:
     reason: str | None = None
     impact: str | None = None
     transformation_records: list[dict[str, Any]] = field(default_factory=list)
+    attempt_logs: list[dict[str, Any]] = field(default_factory=list)
+    api_error_docs: list[str] = field(default_factory=list)
+    validator_rejected_docs: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -258,6 +261,9 @@ class RobustnessResult:
             "reason": self.reason,
             "impact": self.impact,
             "transformation_records": list(self.transformation_records),
+            "attempt_logs": list(self.attempt_logs),
+            "api_error_docs": list(self.api_error_docs),
+            "validator_rejected_docs": list(self.validator_rejected_docs),
         }
 
 
@@ -353,15 +359,65 @@ def compare_field_values(
 
 def _rows_to_doc_map(
     rows: Mapping[str, Mapping[str, Any]] | Sequence[Mapping[str, Any]],
+    *,
+    label: str = "rows",
+    reject_duplicates: bool = False,
 ) -> dict[str, Mapping[str, Any]]:
     if isinstance(rows, Mapping):
-        return {str(k).strip(): v for k, v in rows.items()}
-    mapped: dict[str, Mapping[str, Any]] = {}
+        mapped: dict[str, Mapping[str, Any]] = {}
+        for k, v in rows.items():
+            doc_id = str(k).strip()
+            if not doc_id:
+                raise ValueError(f"{label} contains an empty doc_id key.")
+            if reject_duplicates and doc_id in mapped:
+                raise ValueError(f"Duplicate doc_id {doc_id!r} in {label}.")
+            mapped[doc_id] = v
+        return mapped
+    mapped = {}
+    duplicates: list[str] = []
     for row in rows:
         doc_id = str(row.get("doc_id") or "").strip()
-        if doc_id:
-            mapped[doc_id] = row
+        if not doc_id:
+            if reject_duplicates:
+                raise ValueError(f"{label} contains a row with empty doc_id.")
+            continue
+        if reject_duplicates and doc_id in mapped:
+            duplicates.append(doc_id)
+        mapped[doc_id] = row
+    if duplicates:
+        raise ValueError(
+            f"Duplicate doc_id values found in {label}: {sorted(set(duplicates))}."
+        )
     return mapped
+
+
+def _validate_sample_and_gold(
+    sample_doc_ids: Sequence[str],
+    gold_map: Mapping[str, Mapping[str, Any]],
+) -> list[str]:
+    ordered: list[str] = []
+    seen: set[str] = set()
+    duplicates: list[str] = []
+    for raw_id in sample_doc_ids:
+        doc_id = str(raw_id).strip()
+        if not doc_id:
+            raise ValueError("sample_doc_ids contains an empty doc_id.")
+        if doc_id in seen:
+            duplicates.append(doc_id)
+        seen.add(doc_id)
+        ordered.append(doc_id)
+    if not ordered:
+        raise ValueError("sample_doc_ids must not be empty.")
+    if duplicates:
+        raise ValueError(
+            f"Duplicate doc_id values found in sample_doc_ids: {sorted(set(duplicates))}."
+        )
+    missing_gold = [doc_id for doc_id in ordered if doc_id not in gold_map]
+    if missing_gold:
+        raise ValueError(
+            f"Missing gold standard rows for sample doc_id(s): {missing_gold}."
+        )
+    return ordered
 
 
 def _extract_doc_evidence(
@@ -393,9 +449,9 @@ def evaluate_extraction(
             f"Unsupported description_mode {description_mode!r}; expected 'strict' or 'normalized'."
         )
 
-    gold_map = _rows_to_doc_map(gold_rows)
-    pred_map = _rows_to_doc_map(pred_rows)
-    ordered_doc_ids = [str(d).strip() for d in sample_doc_ids]
+    gold_map = _rows_to_doc_map(gold_rows, label="gold_rows", reject_duplicates=True)
+    pred_map = _rows_to_doc_map(pred_rows, label="pred_rows", reject_duplicates=False)
+    ordered_doc_ids = _validate_sample_and_gold(sample_doc_ids, gold_map)
 
     counts_by_field: dict[str, dict[str, int]] = {
         f: {
@@ -413,7 +469,7 @@ def evaluate_extraction(
     track_evidence = evidence_by_doc is not None
 
     for doc_id in ordered_doc_ids:
-        gold_row = gold_map.get(doc_id, {})
+        gold_row = gold_map[doc_id]
         pred_row = pred_map.get(doc_id)
 
         is_missing_row = pred_row is None
@@ -433,11 +489,16 @@ def evaluate_extraction(
         if is_missing_row or status_failed or all_fields_null:
             execution_errors += 1
 
+        # If execution failed (estado_extraccion != "ok"), discard any residual
+        # field values so a failed document cannot score residual predictions as correct
+        # or invented while simultaneously counting as an execution error.
+        effective_pred_row = None if status_failed else pred_row
+
         doc_ev = _extract_doc_evidence(evidence_by_doc, doc_id) if track_evidence else {}
 
         for field_name in EVALUATED_FIELDS:
             g_raw = gold_row.get(field_name)
-            p_raw = None if pred_row is None else pred_row.get(field_name)
+            p_raw = None if effective_pred_row is None else effective_pred_row.get(field_name)
             g_norm = _normalize_nullable(g_raw)
             p_norm = _normalize_nullable(p_raw)
 
@@ -1058,9 +1119,21 @@ def build_robustness_variants(
     return records
 
 
-def _load_csv_rows(path: Path) -> list[dict[str, str]]:
+def _load_csv_rows(
+    path: Path,
+    *,
+    required_columns: Sequence[str] | None = None,
+) -> list[dict[str, str]]:
     with Path(path).open("r", encoding="utf-8-sig", newline="") as handle:
-        return [dict(row) for row in csv.DictReader(handle)]
+        reader = csv.DictReader(handle)
+        if required_columns is not None:
+            fieldnames = list(reader.fieldnames or [])
+            missing = [col for col in required_columns if col not in fieldnames]
+            if missing:
+                raise ValueError(
+                    f"Missing required column(s) in {Path(path).name}: {missing}."
+                )
+        return [dict(row) for row in reader]
 
 
 def _load_llm_evidence(
@@ -1235,6 +1308,8 @@ def _run_m4_robustness_if_available(
     variant_evidences: dict[str, dict[str, Any]] = {}
     variant_statuses: dict[str, str] = {}
     errors_seen: list[str] = []
+    attempt_logs: list[dict[str, Any]] = []
+    doc_failure_kind: dict[str, str] = {}
 
     for entry in robustness_entries:
         doc_id = str(entry["doc_id"]).strip()
@@ -1246,10 +1321,14 @@ def _run_m4_robustness_if_available(
         ]
         variant_statuses[doc_id] = "error"
         variant_evidences[doc_id] = {}
-        for _attempt in range(1, MAX_REINTENTOS + 1):
+        had_api_error = False
+        had_validator_rejection = False
+        for attempt in range(1, MAX_REINTENTOS + 1):
+            attempt_start = time.perf_counter()
             try:
                 completion = client.chat.completions.create(model=model, messages=messages)
                 raw_reply = completion.choices[0].message.content or ""
+                elapsed = time.perf_counter() - attempt_start
                 is_valid, errs, cleaned = validar_y_limpiar_json(raw_reply, variant_html)
                 if is_valid and cleaned is not None:
                     campos = dict(cleaned["campos"])
@@ -1261,19 +1340,65 @@ def _run_m4_robustness_if_available(
                     }
                     variant_evidences[doc_id] = dict(cleaned["evidencias"])
                     variant_statuses[doc_id] = "ok"
+                    doc_failure_kind[doc_id] = "ok"
+                    attempt_logs.append(
+                        {
+                            "doc_id": doc_id,
+                            "attempt": attempt,
+                            "error_type": "ok",
+                            "errors": [],
+                            "elapsed_seconds": round(elapsed, 4),
+                        }
+                    )
                     break
+                had_validator_rejection = True
+                err_list = [str(e) for e in (errs or ["Respuesta vacía o inválida"])]
+                attempt_logs.append(
+                    {
+                        "doc_id": doc_id,
+                        "attempt": attempt,
+                        "error_type": "validator_rejection",
+                        "errors": err_list,
+                        "elapsed_seconds": round(elapsed, 4),
+                    }
+                )
                 messages.append({"role": "assistant", "content": raw_reply})
                 messages.append(
                     {
                         "role": "user",
-                        "content": "Corrige estos errores y devuelve solo JSON: " + "; ".join(errs),
+                        "content": "Corrige estos errores y devuelve solo JSON: " + "; ".join(err_list),
                     }
                 )
             except Exception as exc:  # pragma: no cover - network/API runtime failure path
-                errors_seen.append(f"{doc_id}: {type(exc).__name__}: {exc}")
+                elapsed = time.perf_counter() - attempt_start
+                had_api_error = True
+                err_msg = f"{type(exc).__name__}: {exc}"
+                errors_seen.append(f"{doc_id}: {err_msg}")
+                attempt_logs.append(
+                    {
+                        "doc_id": doc_id,
+                        "attempt": attempt,
+                        "error_type": "api_error",
+                        "errors": [err_msg],
+                        "elapsed_seconds": round(elapsed, 4),
+                    }
+                )
                 break
 
-    if all(st != "ok" for st in variant_statuses.values()) and errors_seen:
+        if variant_statuses[doc_id] != "ok":
+            if had_api_error:
+                doc_failure_kind[doc_id] = "api_error"
+            elif had_validator_rejection:
+                doc_failure_kind[doc_id] = "validator_rejection"
+            else:
+                doc_failure_kind[doc_id] = "api_error"
+
+    api_error_docs = [d for d in doc_ids if doc_failure_kind.get(d) == "api_error"]
+    validator_rejected_docs = [
+        d for d in doc_ids if doc_failure_kind.get(d) == "validator_rejection"
+    ]
+
+    if all(st != "ok" for st in variant_statuses.values()) and api_error_docs and not validator_rejected_docs:
         return RobustnessResult(
             method="M4 (LLM)",
             status="unavailable",
@@ -1290,6 +1415,9 @@ def _run_m4_robustness_if_available(
                 "no se fabrican resultados para M4 modificado."
             ),
             transformation_records=list(transformation_records),
+            attempt_logs=attempt_logs,
+            api_error_docs=api_error_docs,
+            validator_rejected_docs=validator_rejected_docs,
         )
 
     mod_strict = evaluate_extraction(
@@ -1310,9 +1438,39 @@ def _run_m4_robustness_if_available(
         execution_status_by_doc=variant_statuses,
         description_mode="normalized",
     )
+
+    if api_error_docs:
+        overall_status = "partial_error"
+        reason = (
+            f"Fallos parciales de API en {len(api_error_docs)}/{len(doc_ids)} ficha(s) "
+            f"({', '.join(api_error_docs)}) y rechazos del validador en "
+            f"{len(validator_rejected_docs)}/{len(doc_ids)} ficha(s)"
+            + (f" ({', '.join(validator_rejected_docs)})." if validator_rejected_docs else ".")
+        )
+        impact = (
+            "La exactitud modificada incluye los errores parciales de API como campos omitidos "
+            "(denominador completo de 100); no debe interpretarse como una medición pura de "
+            "robustez del LLM ni del validador sin aislar las fichas con error de API."
+        )
+    elif validator_rejected_docs:
+        overall_status = "ok"
+        reason = (
+            f"0 errores de API; {len(validator_rejected_docs)}/{len(doc_ids)} ficha(s) "
+            f"fueron rechazadas por el validador M4 ({', '.join(validator_rejected_docs)})."
+        )
+        impact = (
+            "Todas las llamadas a la API respondieron; la caída de exactitud refleja "
+            "exclusivamente rechazos de validación en validar_y_limpiar_json() / "
+            "obtener_fuentes_campos()."
+        )
+    else:
+        overall_status = "ok"
+        reason = None
+        impact = None
+
     return RobustnessResult(
         method="M4 (LLM)",
-        status="ok",
+        status=overall_status,
         sample_doc_ids=doc_ids,
         original_metrics_strict=orig_strict,
         modified_metrics_strict=mod_strict,
@@ -1320,9 +1478,12 @@ def _run_m4_robustness_if_available(
         modified_metrics_normalized=mod_norm,
         delta_accuracy_strict=mod_strict.accuracy - orig_strict.accuracy,
         delta_accuracy_normalized=mod_norm.accuracy - orig_norm.accuracy,
-        reason=None,
-        impact=None,
+        reason=reason,
+        impact=impact,
         transformation_records=list(transformation_records),
+        attempt_logs=attempt_logs,
+        api_error_docs=api_error_docs,
+        validator_rejected_docs=validator_rejected_docs,
     )
 
 
@@ -1529,11 +1690,20 @@ def _generate_chart(
         if m4_robustness.original_metrics_normalized
         else 0.0
     )
+    m4_rob_label = (
+        "M4 Variantes\n(10 HTML)"
+        if m4_robustness.status == "ok"
+        else (
+            "M4 Variantes\n(error parcial)"
+            if m4_robustness.status == "partial_error"
+            else "M4 Variantes\n(sin API)"
+        )
+    )
     rob_labels = [
         "M3 Original\n(10 fichas)",
         "M3 Variantes\n(10 HTML)",
         "M4 Original\n(ref. norm.)",
-        "M4 Variantes\n(10 HTML)" if m4_robustness.status == "ok" else "M4 Variantes\n(sin API)",
+        m4_rob_label,
     ]
     rob_vals = [
         m3_orig_acc,
@@ -1549,7 +1719,11 @@ def _generate_chart(
         "#2b6cb0",
         "#c53030",
         "#38a169",
-        "#a0aec0" if m4_robustness.status != "ok" else "#2f855a",
+        (
+            "#2f855a"
+            if m4_robustness.status == "ok"
+            else ("#d69e2e" if m4_robustness.status == "partial_error" else "#a0aec0")
+        ),
     ]
     rob_bars = ax3.bar(rob_labels, rob_vals, color=rob_colors, width=0.55)
     ax3.set_ylim(0, 112)
@@ -1557,7 +1731,7 @@ def _generate_chart(
     ax3.set_title("Robustez ante cambios de HTML (10 fichas)")
     ax3.grid(axis="y", linestyle="--", alpha=0.4)
     for idx, (bar, val) in enumerate(zip(rob_bars, rob_vals)):
-        if idx == 3 and m4_robustness.status != "ok":
+        if idx == 3 and m4_robustness.status not in {"ok", "partial_error"}:
             ax3.text(
                 bar.get_x() + bar.get_width() / 2,
                 6,
@@ -1725,10 +1899,38 @@ def _render_markdown_report(payload: Mapping[str, Any]) -> str:
         ]
     )
 
-    if m4_rob.status == "ok" and m4_rob.modified_metrics_normalized is not None:
-        lines.append(
-            f"| M4 (LLM congelado, desc. norm.) | {_fmt_pct(m4_rob.original_metrics_normalized.accuracy)} | {_fmt_pct(m4_rob.modified_metrics_normalized.accuracy)} | {(m4_rob.delta_accuracy_normalized or 0.0) * 100:+.2f} pp | Ejecutado en vivo |"
+    if m4_rob.status in {"ok", "partial_error"} and m4_rob.modified_metrics_normalized is not None:
+        m4_state_label = (
+            "Ejecutado en vivo"
+            if m4_rob.status == "ok"
+            else f"`partial_error` ({len(m4_rob.api_error_docs)} fallo(s) de API)"
         )
+        lines.append(
+            f"| M4 (LLM congelado, desc. norm.) | {_fmt_pct(m4_rob.original_metrics_normalized.accuracy)} | {_fmt_pct(m4_rob.modified_metrics_normalized.accuracy)} | {(m4_rob.delta_accuracy_normalized or 0.0) * 100:+.2f} pp | {m4_state_label} |"
+        )
+        if m4_rob.reason:
+            lines.extend(
+                [
+                    "",
+                    f"> **Diagnóstico de ejecución M4 (`{m4_rob.status}`):** {m4_rob.reason} {m4_rob.impact or ''}".rstrip(),
+                ]
+            )
+        if m4_rob.attempt_logs:
+            lines.extend(
+                [
+                    "",
+                    "#### Registro por ficha e intento en M4 (robustez)",
+                    "",
+                    "| `doc_id` | Intento | Tipo | Duración (s) | Detalle |",
+                    "|---|---:|---|---:|---|",
+                ]
+            )
+            for log_entry in m4_rob.attempt_logs:
+                detail = "; ".join(log_entry.get("errors") or []) or "OK"
+                lines.append(
+                    f"| `{log_entry['doc_id']}` | {log_entry['attempt']} | `{log_entry['error_type']}` | "
+                    f"{log_entry.get('elapsed_seconds', 0.0):.2f} | {detail} |"
+                )
     else:
         ref_acc = (
             _fmt_pct(m4_rob.original_metrics_normalized.accuracy)
@@ -1774,10 +1976,12 @@ def run_validation(config: ValidationConfig | None = None) -> dict[str, Any]:
     """Execute full M5 quality evaluation, runtime timing, and robustness experiment."""
     cfg = config or ValidationConfig()
 
-    sample_entries = _load_csv_rows(cfg.sample_csv)
-    sample_doc_ids = [row["doc_id"].strip() for row in sample_entries]
-    gold_rows = _load_csv_rows(cfg.gold_csv)
-    gold_by_doc = {row["doc_id"].strip(): row for row in gold_rows}
+    sample_entries = _load_csv_rows(cfg.sample_csv, required_columns=("doc_id", "source_url"))
+    sample_by_doc = _rows_to_doc_map(sample_entries, label="sample_csv", reject_duplicates=True)
+    sample_doc_ids = list(sample_by_doc.keys())
+    gold_rows = _load_csv_rows(cfg.gold_csv, required_columns=("doc_id", *EVALUATED_FIELDS))
+    gold_by_doc = _rows_to_doc_map(gold_rows, label="gold_csv", reject_duplicates=True)
+    sample_doc_ids = _validate_sample_and_gold(sample_doc_ids, gold_by_doc)
 
     classical_rows = _load_csv_rows(cfg.classical_csv)
     classical_by_doc = {row["doc_id"].strip(): row for row in classical_rows}

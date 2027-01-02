@@ -678,6 +678,105 @@ def test_execution_errors_on_non_ok_status_and_all_null_row() -> None:
     overall = _get_overall_metrics(res)
     assert _metric_val(overall, "total_evaluated") == 20
     assert _metric_val(overall, "execution_errors") == 2
+    assert _metric_val(overall, "correct_present") == 0
+    assert _metric_val(overall, "omitted") == 20
+
+
+def test_failed_status_row_with_residual_values_scores_as_omitted_not_correct() -> None:
+    gold = {
+        "d1": {
+            "book_id": "00123",
+            "title": "Alpha",
+            "category": "Fiction",
+            "description": "Desc",
+            "price": "12.50",
+            "currency": "GBP",
+            "rating": "4",
+            "available_stock": "3",
+            "number_of_reviews": "0",
+            "image_url": None,  # absent in gold
+        }
+    }
+    pred = {
+        "d1": {
+            "book_id": "00123",
+            "title": "Alpha",
+            "category": "Fiction",
+            "description": "Desc",
+            "price": "12.50",
+            "currency": "GBP",
+            "rating": "4",
+            "available_stock": "3",
+            "number_of_reviews": "0",
+            "image_url": "https://example.com/residual.jpg",  # residual non-null on failed row
+        }
+    }
+    ev = {"d1": {f: None for f in EVALUATED_FIELDS}}
+    res = evaluate_extraction(
+        gold,
+        pred,
+        ["d1"],
+        evidence_by_doc=ev,
+        execution_status_by_doc={"d1": "error"},
+    )
+    overall = _get_overall_metrics(res)
+    assert _metric_val(overall, "execution_errors") == 1
+    assert _metric_val(overall, "correct_present") == 0
+    assert _metric_val(overall, "omitted") == 9
+    assert _metric_val(overall, "correct_null") == 1
+    assert _metric_val(overall, "invented") == 0
+    assert _metric_val(overall, "unsupported_predictions") == 0
+
+
+def test_gold_validation_rejects_missing_docs_duplicates_and_missing_columns(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _forbid_network(monkeypatch)
+    # 1. Missing doc in BOTH gold and pred must NOT score as 10 correct_nulls (100%)
+    with pytest.raises(ValueError, match="Missing gold standard rows"):
+        evaluate_extraction(
+            {"d1": {f: "x" for f in EVALUATED_FIELDS}},
+            {"d1": {f: "x" for f in EVALUATED_FIELDS}},
+            ["d1", "d_missing"],
+        )
+
+    # 2. Duplicate doc_id in sample_doc_ids
+    with pytest.raises(ValueError, match="Duplicate doc_id"):
+        evaluate_extraction(
+            {"d1": {f: "x" for f in EVALUATED_FIELDS}},
+            {"d1": {f: "x" for f in EVALUATED_FIELDS}},
+            ["d1", "d1"],
+        )
+
+    # 3. Duplicate doc_id row in gold_rows sequence
+    gold_seq = [
+        {"doc_id": "d1", **{f: "x" for f in EVALUATED_FIELDS}},
+        {"doc_id": "d1", **{f: "y" for f in EVALUATED_FIELDS}},
+    ]
+    with pytest.raises(ValueError, match="Duplicate doc_id"):
+        evaluate_extraction(gold_seq, {}, ["d1"])
+
+    # 4. Missing required column in gold_csv inside run_validation
+    config, paths = _build_synthetic_workspace(tmp_path)
+    gold_path = paths["gold_extraction.csv"]
+    gold_path.write_text("doc_id,title\nd01_art,Only Title\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Missing required column"):
+        run_validation(config)
+
+    # 5. Missing sample doc_id row in gold_csv inside run_validation
+    config2, paths2 = _build_synthetic_workspace(tmp_path / "case2")
+    rows = paths2["gold_extraction.csv"].read_text(encoding="utf-8").splitlines()
+    paths2["gold_extraction.csv"].write_text("\n".join(rows[:-1]) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Missing gold standard rows"):
+        run_validation(config2)
+
+    # 6. Duplicate doc_id row in gold_csv inside run_validation
+    config3, paths3 = _build_synthetic_workspace(tmp_path / "case3")
+    rows3 = paths3["gold_extraction.csv"].read_text(encoding="utf-8").splitlines()
+    paths3["gold_extraction.csv"].write_text("\n".join(rows3 + [rows3[1]]) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Duplicate doc_id"):
+        run_validation(config3)
 
 
 # ---------------------------------------------------------------------------
@@ -986,6 +1085,179 @@ def test_m4_robustness_mocked_openai_and_urljoin_postprocessing(
     target_for_acc = m4_subdicts if m4_subdicts else [robustness_section]
     accuracies = _find_values_by_key(target_for_acc, "accuracy")
     assert any(isinstance(v, (int, float)) and v == pytest.approx(1.0) for v in accuracies)
+
+
+def test_m4_robustness_logs_per_attempt_and_flags_partial_api_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _forbid_network(monkeypatch)
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *a, **kw: False)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("LLM_API_KEY", "offline-mock-key")
+    monkeypatch.setenv("LLM_BASE_URL", "https://offline.mock.local/v1")
+    monkeypatch.setenv("LLM_MODEL", "mock-model")
+
+    config, paths = _build_synthetic_workspace(tmp_path, include_nbsp_in_first_llm_desc=False)
+    books_by_upc = {b["book_id"]: b for b in SYNTHETIC_BOOKS}
+    doc_retry_ok = SYNTHETIC_BOOKS[1]["doc_id"]  # T02 (accepted by validator)
+    doc_val_fail = SYNTHETIC_BOOKS[8]["doc_id"]  # T09 (benign, forced invalid JSON)
+    doc_api_fail = SYNTHETIC_BOOKS[5]["doc_id"]  # T06 (benign, forced API error)
+    attempts_seen: dict[str, int] = {}
+
+    def _valid_payload(book: dict[str, Any]) -> str:
+        return json.dumps({
+            "campos": {
+                "book_id": book["book_id"],
+                "title": book["title"],
+                "category": book["category"],
+                "description": book["description"],
+                "price": float(book["price"]),
+                "currency": book["currency"],
+                "rating": int(book["rating"]),
+                "available_stock": int(book["available_stock"]),
+                "number_of_reviews": int(book["number_of_reviews"]),
+                "image_url": book["rel_image_url"],
+            },
+            "evidencias": {
+                "book_id": book["book_id"],
+                "title": book["title"],
+                "category": book["category"],
+                "description": book["description"],
+                "price": book["price"],
+                "currency": "£",
+                "rating": RATING_WORDS[int(book["rating"])],
+                "available_stock": str(book["available_stock"]),
+                "number_of_reviews": str(book["number_of_reviews"]),
+                "image_url": book["rel_image_url"],
+            },
+        })
+
+    def _mock_create(**kwargs: Any) -> Any:
+        prompt_text = "\n".join(str(m.get("content", "")) for m in kwargs.get("messages", []))
+        matched_book = next(
+            (book for upc, book in books_by_upc.items() if upc in prompt_text),
+            SYNTHETIC_BOOKS[0],
+        )
+        doc_id = matched_book["doc_id"]
+        attempts_seen[doc_id] = attempts_seen.get(doc_id, 0) + 1
+        if doc_id == doc_api_fail:
+            raise RuntimeError("HTTP 503 overloaded")
+        if doc_id == doc_val_fail:
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content="not json"))]
+            )
+        if doc_id == doc_retry_ok and attempts_seen[doc_id] == 1:
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content="not json"))]
+            )
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=_valid_payload(matched_book)))]
+        )
+
+    mock_client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=_mock_create)))
+    monkeypatch.setattr("openai.OpenAI", lambda **kwargs: mock_client)
+    if hasattr(validation_mod, "OpenAI"):
+        monkeypatch.setattr(validation_mod, "OpenAI", lambda **kwargs: mock_client)
+
+    run_validation(config)
+    payload = json.loads(paths["m5_validation_metrics.json"].read_text(encoding="utf-8"))
+    m4_rob = payload["robustness"]["m4"]
+
+    assert m4_rob["status"] == "partial_error"
+    assert m4_rob["api_error_docs"] == [doc_api_fail]
+    assert doc_val_fail in m4_rob["validator_rejected_docs"]
+    assert doc_retry_ok not in m4_rob["validator_rejected_docs"]
+    assert doc_api_fail not in m4_rob["validator_rejected_docs"]
+    assert len(m4_rob["validator_rejected_docs"]) == 8  # T09 + the 7 selector-perturbed variants
+    assert "partial" in (m4_rob["reason"] or "").lower() or "parcial" in (m4_rob["reason"] or "").lower()
+    assert m4_rob["impact"]
+
+    logs_by_doc: dict[str, list[dict[str, Any]]] = {}
+    for entry in m4_rob["attempt_logs"]:
+        logs_by_doc.setdefault(entry["doc_id"], []).append(entry)
+
+    assert [e["error_type"] for e in logs_by_doc[doc_retry_ok]] == ["validator_rejection", "ok"]
+    assert [e["error_type"] for e in logs_by_doc[doc_api_fail]] == ["api_error"]
+    assert all(e["error_type"] == "validator_rejection" for e in logs_by_doc[doc_val_fail])
+
+    report_text = paths["m5_validation_report.md"].read_text(encoding="utf-8")
+    assert "partial_error" in report_text
+    assert "api_error" in report_text
+    assert "validator_rejection" in report_text
+
+
+def test_m4_robustness_validator_only_failures_keep_ok_with_reason(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _forbid_network(monkeypatch)
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *a, **kw: False)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("LLM_API_KEY", "offline-mock-key")
+    monkeypatch.setenv("LLM_BASE_URL", "https://offline.mock.local/v1")
+    monkeypatch.setenv("LLM_MODEL", "mock-model")
+
+    config, paths = _build_synthetic_workspace(tmp_path, include_nbsp_in_first_llm_desc=False)
+    books_by_upc = {b["book_id"]: b for b in SYNTHETIC_BOOKS}
+    doc_val_fail = SYNTHETIC_BOOKS[0]["doc_id"]
+
+    def _mock_create(**kwargs: Any) -> Any:
+        prompt_text = "\n".join(str(m.get("content", "")) for m in kwargs.get("messages", []))
+        matched_book = next(
+            (book for upc, book in books_by_upc.items() if upc in prompt_text),
+            SYNTHETIC_BOOKS[0],
+        )
+        if matched_book["doc_id"] == doc_val_fail:
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content="invalid json"))]
+            )
+        payload = {
+            "campos": {
+                "book_id": matched_book["book_id"],
+                "title": matched_book["title"],
+                "category": matched_book["category"],
+                "description": matched_book["description"],
+                "price": float(matched_book["price"]),
+                "currency": matched_book["currency"],
+                "rating": int(matched_book["rating"]),
+                "available_stock": int(matched_book["available_stock"]),
+                "number_of_reviews": int(matched_book["number_of_reviews"]),
+                "image_url": matched_book["rel_image_url"],
+            },
+            "evidencias": {
+                "book_id": matched_book["book_id"],
+                "title": matched_book["title"],
+                "category": matched_book["category"],
+                "description": matched_book["description"],
+                "price": matched_book["price"],
+                "currency": "£",
+                "rating": RATING_WORDS[int(matched_book["rating"])],
+                "available_stock": str(matched_book["available_stock"]),
+                "number_of_reviews": str(matched_book["number_of_reviews"]),
+                "image_url": matched_book["rel_image_url"],
+            },
+        }
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))]
+        )
+
+    mock_client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=_mock_create)))
+    monkeypatch.setattr("openai.OpenAI", lambda **kwargs: mock_client)
+    if hasattr(validation_mod, "OpenAI"):
+        monkeypatch.setattr(validation_mod, "OpenAI", lambda **kwargs: mock_client)
+
+    run_validation(config)
+    payload = json.loads(paths["m5_validation_metrics.json"].read_text(encoding="utf-8"))
+    m4_rob = payload["robustness"]["m4"]
+
+    assert m4_rob["status"] == "ok"
+    assert m4_rob["api_error_docs"] == []
+    assert doc_val_fail in m4_rob["validator_rejected_docs"]
+    assert len(m4_rob["validator_rejected_docs"]) == 7  # T01, T03, T04, T05, T07, T08, T10
+    assert "0 errores de API" in (m4_rob["reason"] or "")
 
 
 # ---------------------------------------------------------------------------
